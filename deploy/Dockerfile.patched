@@ -1,0 +1,20 @@
+# 本地补丁镜像：官方镜像打底 + 替换后端二进制
+#
+# 为什么只换二进制、不用上游多阶段 Dockerfile 全量构建：
+#   1. 前端 dist 直接复用官方 tag 的产物，避免本地构建前端带来的版本漂移；
+#   2. 基础镜像固定在官方 tag，升级时只需改 BASE_IMAGE / APP_VERSION；
+#   3. 变更面只有 /app/grok2api 一个文件，回滚成本最低。
+#
+# 构建入口：deploy/build.sh（会先交叉编译 deploy/out/grok2api 再调本文件）。
+ARG BASE_IMAGE=ghcr.io/chenyme/grok2api:v3.1.8
+FROM ${BASE_IMAGE}
+
+ARG APP_VERSION=v3.1.8
+ARG VERSION_SUFFIX=rsfree.1
+
+COPY out/grok2api /app/grok2api
+RUN printf '%s+%s' "${APP_VERSION}" "${VERSION_SUFFIX}" > /app/VERSION
+
+# 运行期契约沿用基础镜像：
+#   ENTRYPOINT ["/usr/local/bin/grok2api-entrypoint"]
+#   CMD ["/app/grok2api", "--config", "/app/config.yaml", "--listen", "0.0.0.0:8000"]

@@ -1,0 +1,44 @@
+# docker-compose.override.yml —— 只列与上游 base compose 的【刻意偏离】
+# base: 仓库根 docker-compose.yml（保持原样，可审计可回退）
+#
+# 用法（在仓库根目录）：
+#   docker compose -f docker-compose.yml -f deploy/docker-compose.override.yml up -d
+
+services:
+  grok2api:
+    # 偏离 ⑤：本地补丁镜像，二进制由 deploy/build.sh 从当前源码构建
+    #   = 官方 v3.1.8 + 图编辑 payload 补丁（kind + responseMetadata.modelConfigOverride），
+    #   补丁清单一律以仓库根 PATCHES.md 为准。
+    #   回滚只需把本行改回 ghcr.io/chenyme/grok2api:v3.1.8。
+    image: "${GROK2API_IMAGE:-grok2api-patched:20261028-v318}"
+
+    # 偏离 ①：容器名加后缀。上游 base 固定 container_name: grok2api，
+    #   而宿主机上可能还跑着其它 grok2api 实例，加后缀用于共存/灰度切换。
+    container_name: grok2api-up
+
+    ports: !override
+      # 偏离 ②：绑定地址收敛为回环。
+      #   base 是 "${GROK2API_PORT:-8000}:8000"（等于绑 0.0.0.0）。
+      #   宿主机 ufw 放行 39000-40000 整段，绑 0.0.0.0 会让管理面板与 /v1 API 直接暴露公网。
+      #   收敛为 127.0.0.1，对外只经 nginx 域名入口。
+      #   !override 必需：compose 对 ports 的合并语义是【拼接】而非替换。
+      - "127.0.0.1:${GROK2API_PORT:-39061}:8000"
+
+  # 偏离 ③：quality-guard 用预构建镜像（base 是 build: 源码构建）
+  egress-quality-guard:
+    image: local/grok2api-egress-quality-guard:5e5ad75
+    build: !reset null
+
+  # 偏离 ④：启用 FlareSolverr，用于自动刷新 Cloudflare Clearance。
+  #   base 里该服务是注释状态；这里不带 profile，便于随项目常驻。
+  #   管理端把 Clearance 模式设为「按需刷新」，URL 用 http://flaresolverr:8191。
+  flaresolverr:
+    container_name: flaresolverr
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    environment:
+      TZ: Asia/Shanghai
+      LOG_LEVEL: info
+    restart: unless-stopped
+    # 2026-10-29 事故：/dev/shm 默认仅 64M，Chromium 会崩并暴涨内存
+    # 观测：4 天 28848 次 OOM kill，直接拖垮宿主机 sshd fork
+    shm_size: 1gb
